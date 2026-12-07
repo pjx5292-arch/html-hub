@@ -1,9 +1,12 @@
-# HTML Hub
+# HTML Hub v1.1 — Render 本地存储版
 
-1. 在 Cloudflare R2 创建私有 bucket，创建仅限该 bucket 的对象读写 API token，记录 Account ID、Access Key ID、Secret Access Key。
-2. 将本目录所有文件上传到 GitHub 仓库。Render 新建 Blueprint 并选择该仓库，或新建 Node Web Service，Build Command 为 npm install，Start Command 为 npm start。
-3. 设置 render.yaml 中的五个环境变量。ADMIN_PASSWORD 使用随机强密码。不要提交密钥到 GitHub。可选 PUBLIC_URL 为实际 HTTPS 部署地址，用于二维码。
-4. 部署后访问 Render 分配的 HTTPS 地址，用户名 admin，密码为 ADMIN_PASSWORD。
-5. 上传 HTML，复制链接或扫码。更新保留原链接，删除后链接失效。
+无需 Cloudflare R2。支持单文件 HTML（UTF-8，最大 10 MB）、发布、更新、删除、二维码和密码保护的管理后台。发布链接公开可访问，页面使用 CSP sandbox 隔离，部分依赖浏览器存储或跨域 API 的网页可能不兼容。
 
-限制：仅支持单文件 HTML（CSS/JS 可内嵌），最大 10 MB。发布链接公开，后台需要密码。网页使用 CSP sandbox 隔离，依赖 localStorage、同源 API、外部 API CORS 或相对资源的网页可能无法正常运行。不要上传包含私密信息或 API Key 的网页。免费 Render 可能休眠，R2 免费额度及计费以平台为准。尚未进行真实云端联调。
+## Render 部署
+在现有 GitHub 仓库的 html-hub 子目录覆盖全部五个文件。创建 Web Service，连接仓库，选择 main，Root Directory 填 html-hub，Runtime 选 Node，Build Command 为 npm install，Start Command 为 npm start，Instance Type 可选 Free。环境变量 ADMIN_PASSWORD 设置强密码，不要提交到 GitHub。部署后打开 Render 地址，用户名 admin，密码为设置的密码。
+
+## 存储
+默认 ./data，每个网页一个 JSON 文件。免费 Render 本地文件在重启、重新部署等情况下可能丢失，链接也会失效。保留原始 HTML。若使用付费持久化磁盘，将 DATA_DIR 设置为磁盘挂载路径（例如 /var/data/html-hub）。本版不迁移 R2 数据。
+
+## 本地运行
+npm install 后设置 ADMIN_PASSWORD，再运行 npm start，访问 http://localhost:3000。
