@@ -1,0 +1,23 @@
+import express from 'express';
+import multer from 'multer';
+import QRCode from 'qrcode';
+import {randomUUID,timingSafeEqual} from 'node:crypto';
+import {S3Client,PutObjectCommand,GetObjectCommand,ListObjectsV2Command,DeleteObjectCommand} from '@aws-sdk/client-s3';
+const {R2_ACCOUNT_ID,R2_ACCESS_KEY_ID,R2_SECRET_ACCESS_KEY,R2_BUCKET,ADMIN_PASSWORD}=process.env;
+if (![R2_ACCOUNT_ID,R2_ACCESS_KEY_ID,R2_SECRET_ACCESS_KEY,R2_BUCKET,ADMIN_PASSWORD].every(Boolean)) throw Error('Missing required environment variables');
+const s3=new S3Client({region:'auto',endpoint:`https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,credentials:{accessKeyId:R2_ACCESS_KEY_ID,secretAccessKey:R2_SECRET_ACCESS_KEY}});
+const app=express(), bucket=R2_BUCKET, upload=multer({storage:multer.memoryStorage(),limits:{fileSize:10*1024*1024,files:1}});
+app.disable('x-powered-by');
+const key=id=>`pages/${id}.html`, valid=id=>/^[a-f0-9-]{36}$/.test(id);
+function auth(req,res,next){const a=req.headers.authorization||'';const p=Buffer.from(a.startsWith('Basic ')?a.slice(6):'','base64').toString();const x=Buffer.from(p),y=Buffer.from('admin:'+ADMIN_PASSWORD);if(x.length===y.length&&timingSafeEqual(x,y))return next();res.set('WWW-Authenticate','Basic realm="HTML Hub"').status(401).send('Login required');}
+const wrap=f=>(req,res,next)=>Promise.resolve(f(req,res,next)).catch(next);
+app.get('/p/:id',wrap(async(req,res)=>{if(!valid(req.params.id))return res.sendStatus(404);const o=await s3.send(new GetObjectCommand({Bucket:bucket,Key:key(req.params.id)}));res.set({'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"sandbox allow-scripts allow-forms allow-modals allow-downloads; frame-ancestors 'none'",'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Cache-Control':'no-store'}).send(await o.Body.transformToString());}));
+app.use(auth);
+app.use((req,res,next)=>{if(!['GET','HEAD'].includes(req.method)&&req.get('X-Hub-Request')!=='1')return res.sendStatus(403);next();});
+app.get('/',(req,res)=>res.sendFile(new URL('./index.html',import.meta.url).pathname));
+app.get('/api/pages',wrap(async(req,res)=>{let token,items=[];do{const r=await s3.send(new ListObjectsV2Command({Bucket:bucket,Prefix:'pages/',ContinuationToken:token}));for(const o of r.Contents||[]){const id=o.Key.slice(6,-5);if(!valid(id))continue;const obj=await s3.send(new GetObjectCommand({Bucket:bucket,Key:o.Key,Range:'bytes=0-0'}));obj.Body.destroy();items.push({id,name:decodeURIComponent(obj.Metadata?.name||id),updated:o.LastModified,size:o.Size});}token=r.NextContinuationToken;}while(token);res.json(items.sort((a,b)=>new Date(b.updated)-new Date(a.updated)));}));
+app.post('/api/pages',upload.single('file'),wrap(async(req,res)=>{const id=req.body.id||randomUUID();if(!valid(id)||!req.file||! /\.html?$/i.test(req.file.originalname)||!req.file.size)return res.status(400).send('Invalid HTML file');const name=(req.body.name||req.file.originalname).slice(0,100);await s3.send(new PutObjectCommand({Bucket:bucket,Key:key(id),Body:req.file.buffer,ContentType:'text/html',Metadata:{name:encodeURIComponent(name)}}));res.json({id});}));
+app.delete('/api/pages/:id',wrap(async(req,res)=>{if(!valid(req.params.id))return res.sendStatus(400);await s3.send(new DeleteObjectCommand({Bucket:bucket,Key:key(req.params.id)}));res.sendStatus(204);}));
+app.get('/api/qr/:id',wrap(async(req,res)=>{if(!valid(req.params.id))return res.sendStatus(400);const origin=process.env.PUBLIC_URL||`https://${req.get('host')}`;res.type('png').send(await QRCode.toBuffer(`${origin}/p/${req.params.id}`));}));
+app.use((e,req,res,next)=>{console.error(e.name);res.status(e.name==='NoSuchKey'?404:e.code==='LIMIT_FILE_SIZE'?413:500).send('Request failed: '+e.name);});
+app.listen(process.env.PORT||3000,'0.0.0.0');
