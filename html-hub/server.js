@@ -1,25 +1,23 @@
 import express from 'express';
 import multer from 'multer';
 import QRCode from 'qrcode';
+import AdmZip from 'adm-zip';
 import {randomUUID,timingSafeEqual} from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-const {ADMIN_PASSWORD}=process.env;
-if (!ADMIN_PASSWORD) throw Error('Missing ADMIN_PASSWORD');
-const dir=path.resolve(process.env.DATA_DIR||'./data');
-await fs.mkdir(dir,{recursive:true});
-const app=express(), upload=multer({storage:multer.memoryStorage(),limits:{fileSize:10*1024*1024,files:1}});
-app.disable('x-powered-by');
-const key=id=>path.join(dir,`${id}.json`), valid=id=>/^[a-f0-9-]{36}$/.test(id);
-function auth(req,res,next){const a=req.headers.authorization||'';const p=Buffer.from(a.startsWith('Basic ')?a.slice(6):'','base64').toString();const x=Buffer.from(p),y=Buffer.from('admin:'+ADMIN_PASSWORD);if(x.length===y.length&&timingSafeEqual(x,y))return next();res.set('WWW-Authenticate','Basic realm="HTML Hub"').status(401).send('Login required');}
-const wrap=f=>(req,res,next)=>Promise.resolve(f(req,res,next)).catch(next);
-app.get('/p/:id',wrap(async(req,res)=>{if(!valid(req.params.id))return res.sendStatus(404);const o=JSON.parse(await fs.readFile(key(req.params.id),'utf8'));res.set({'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"sandbox allow-scripts allow-forms allow-modals allow-downloads; frame-ancestors 'none'",'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Cache-Control':'no-store'}).send(o.html);}));
-app.use(auth);
-app.use((req,res,next)=>{if(!['GET','HEAD'].includes(req.method)&&req.get('X-Hub-Request')!=='1')return res.sendStatus(403);next();});
-app.get('/',(req,res)=>res.sendFile(new URL('./index.html',import.meta.url).pathname));
-app.get('/api/pages',wrap(async(req,res)=>{const items=[];for(const file of await fs.readdir(dir)){const id=file.slice(0,-5);if(!file.endsWith('.json')||!valid(id))continue;try{const {name,updated,size}=JSON.parse(await fs.readFile(key(id),'utf8'));items.push({id,name,updated,size});}catch(e){if(e.code!=='ENOENT')throw e;}}res.json(items.sort((a,b)=>new Date(b.updated)-new Date(a.updated)));}));
-app.post('/api/pages',upload.single('file'),wrap(async(req,res)=>{const id=req.body.id||randomUUID();if(!valid(id)||!req.file||! /\.html?$/i.test(req.file.originalname)||!req.file.size)return res.status(400).send('Invalid HTML file');const name=(req.body.name||req.file.originalname).slice(0,100);const tmp=path.join(dir,randomUUID()+'.tmp');try{await fs.writeFile(tmp,JSON.stringify({name,updated:new Date().toISOString(),size:req.file.size,html:req.file.buffer.toString('utf8')}),{flag:'wx'});await fs.rename(tmp,key(id));}finally{await fs.rm(tmp,{force:true});}res.json({id});}));
-app.delete('/api/pages/:id',wrap(async(req,res)=>{if(!valid(req.params.id))return res.sendStatus(400);await fs.rm(key(req.params.id),{force:true});res.sendStatus(204);}));
-app.get('/api/qr/:id',wrap(async(req,res)=>{if(!valid(req.params.id))return res.sendStatus(400);const origin=(process.env.PUBLIC_URL||process.env.RENDER_EXTERNAL_URL||`http://${req.get('host')}`).replace(/\/$/,'');res.type('png').send(await QRCode.toBuffer(`${origin}/p/${req.params.id}`));}));
-app.use((e,req,res,next)=>{console.error(e.name);res.status(e.code==='ENOENT'?404:e.code==='LIMIT_FILE_SIZE'?413:500).send('Request failed: '+e.name);});
-app.listen(process.env.PORT||3000,'0.0.0.0');
+const {ADMIN_PASSWORD}=process.env;if(!ADMIN_PASSWORD)throw Error('Missing ADMIN_PASSWORD');
+const dir=path.resolve(process.env.DATA_DIR||'./data');await fs.mkdir(dir,{recursive:true});
+const app=express(), max=25*1024*1024, upload=multer({storage:multer.memoryStorage(),limits:{fileSize:max,files:200,fields:5,fieldSize:100000}});app.disable('x-powered-by');
+const key=id=>path.join(dir,id+'.json'),valid=id=>/^[a-f0-9-]{36}$/.test(id),wrap=f=>(q,s,n)=>Promise.resolve(f(q,s,n)).catch(n);
+function auth(q,s,n){const x=Buffer.from(Buffer.from((q.headers.authorization||'').replace(/^Basic /,''),'base64').toString()),y=Buffer.from('admin:'+ADMIN_PASSWORD);if(x.length===y.length&&timingSafeEqual(x,y))return n();s.set('WWW-Authenticate','Basic realm="HTML Hub"').status(401).send('Login required')}
+function safe(p){return typeof p==='string'&&p.length<500&&!p.includes('\\')&&!p.includes('\0')&&!p.split('/').some(x=>!x||x==='.'||x==='..'||x.startsWith('.'))}
+const read=async id=>JSON.parse(await fs.readFile(key(id),'utf8'));
+app.get('/p/:id',(q,s)=>valid(q.params.id)?s.redirect(302,q.path+'/'):s.sendStatus(404));
+app.get('/p/:id/*',wrap(async(q,s)=>{if(!valid(q.params.id))return s.sendStatus(404);const o=await read(q.params.id),p=q.params[0]||'index.html';if(!safe(p))return s.sendStatus(404);let b;if(o.files&&Object.hasOwn(o.files,p))b=Buffer.from(o.files[p],'base64');else if(p==='index.html'&&typeof o.html==='string')b=Buffer.from(o.html);else return s.sendStatus(404);s.set({'Content-Security-Policy':"sandbox allow-scripts allow-forms allow-modals allow-downloads; frame-ancestors 'none'",'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Cache-Control':'no-store'}).type(path.extname(p)||'application/octet-stream').send(b)}));
+app.use(auth);app.use((q,s,n)=>['GET','HEAD'].includes(q.method)||q.get('X-Hub-Request')==='1'?n():s.sendStatus(403));
+app.get('/',(q,s)=>s.sendFile(new URL('./index.html',import.meta.url).pathname));
+app.get('/api/pages',wrap(async(q,s)=>{const a=[];for(const f of await fs.readdir(dir)){const id=f.slice(0,-5);if(!f.endsWith('.json')||!valid(id))continue;try{const {name,updated,size,files}=await read(id);a.push({id,name,updated,size,count:files?Object.keys(files).length:1})}catch(e){if(e.code!=='ENOENT')throw e}}s.json(a.sort((a,b)=>b.updated.localeCompare(a.updated)))}));
+app.post('/api/pages',upload.array('file',200),wrap(async(q,s)=>{const id=q.body.id||randomUUID();if(!valid(id)||!q.files?.length)return s.status(400).send('Invalid upload');const entries=[];let total=0;function add(p,b){if(!safe(p)||entries.length>=200||(total+=b.length)>max)throw Error('Invalid path or project exceeds 25 MB / 200 files');entries.push([p,b])}try{if(q.files.length===1&&/\.zip$/i.test(q.files[0].originalname)){const z=new AdmZip(q.files[0].buffer);let declared=0;for(const e of z.getEntries()){if(e.isDirectory||e.entryName.startsWith('__MACOSX/')||e.entryName.split('/').some(x=>x.startsWith('.')))continue;if(!safe(e.entryName)||(declared+=e.header.size)>max||entries.length>=200)throw Error('Invalid ZIP or size limit');add(e.entryName,e.getData())}}else{const paths=JSON.parse(q.body.paths||'[]');for(let i=0;i<q.files.length;i++)add(paths[i]||q.files[i].originalname,q.files[i].buffer)}if(entries.length===1&&/\.html?$/i.test(entries[0][0]))entries[0][0]='index.html';while(entries.length&&!entries.some(([p])=>p==='index.html')&&entries.every(([p])=>p.includes('/')&&p.split('/')[0]===entries[0][0].split('/')[0]))for(const e of entries)e[0]=e[0].slice(e[0].indexOf('/')+1);if(!entries.some(([p])=>p==='index.html'))throw Error('Project must contain index.html');const files=Object.create(null);for(const [p,b] of entries){if(Object.hasOwn(files,p))throw Error('Duplicate file path');files[p]=b.toString('base64')}const tmp=path.join(dir,randomUUID()+'.tmp');try{await fs.writeFile(tmp,JSON.stringify({name:String(q.body.name||q.files[0].originalname).slice(0,100),updated:new Date().toISOString(),size:total,files}),{flag:'wx'});await fs.rename(tmp,key(id))}finally{await fs.rm(tmp,{force:true})}s.json({id})}catch(e){s.status(400).send(e.message)}}));
+app.delete('/api/pages/:id',wrap(async(q,s)=>{if(!valid(q.params.id))return s.sendStatus(400);await fs.rm(key(q.params.id),{force:true});s.sendStatus(204)}));
+app.get('/api/qr/:id',wrap(async(q,s)=>{if(!valid(q.params.id))return s.sendStatus(400);const origin=(process.env.PUBLIC_URL||process.env.RENDER_EXTERNAL_URL||`http://${q.get('host')}`).replace(/\/$/,'');s.type('png').send(await QRCode.toBuffer(`${origin}/p/${q.params.id}/`))}));
+app.use((e,q,s,n)=>{console.error(e.name);s.status(e.code==='ENOENT'?404:e.code?.startsWith('LIMIT_')?413:500).send('Request failed: '+e.name)});app.listen(process.env.PORT||3000,'0.0.0.0');
