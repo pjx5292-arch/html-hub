@@ -3,3 +3,7 @@ Render 本地存储版。上传 HTML、ZIP 或项目文件夹，入口 index.htm
 部署：Web Service / Node / main / Root Directory html-hub / npm install / npm start / ADMIN_PASSWORD 自设强密码。可选 DATA_DIR 指向付费持久化磁盘。
 
 登录：访问首页自动跳转登录表单，用户名 admin，密码为 ADMIN_PASSWORD。记住登录最长7天，服务重启后需重新登录。发布链接无需登录。
+
+
+## v1.5
+修复首页尾部斜杠路由冲突，增加发布后 HTTP 验证。免费 Render 本地存储仍不保证持久。
